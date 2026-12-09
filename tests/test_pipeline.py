@@ -53,6 +53,82 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(pipeline.PipelineError):
                 pipeline.synthesize_edge(review_path, Path(directory) / "voice.mp3")
 
+    def test_paisheng_submit_poll_download_and_record(self):
+        with tempfile.TemporaryDirectory() as directory:
+            review = self.write_approved_review(directory)
+            output = Path(directory) / "company.mp3"
+            responses = [
+                {"voiceTypList": [{"voiceType": "news", "voiceName": "News", "platform": 2}]},
+                {"task_id": "task-1", "txtConvertVoiceInfo": {"id": 12}},
+                {"taskStatus": 0},
+                {"taskStatus": 1, "voiceUrl": "https://audio.example/test.wav", "duration": 2000},
+                {},
+            ]
+            calls = []
+            def fake_request(path, payload=None):
+                calls.append((path, payload))
+                return responses.pop(0)
+            def fake_convert(args, **kwargs):
+                Path(args[-1]).write_bytes(b"ID3" + b"x" * 1200)
+                return SimpleNamespace(returncode=0)
+            with patch("pipeline.paisheng_request", side_effect=fake_request), \
+                 patch("pipeline._open", return_value=b"RIFF" + b"x" * 1200), \
+                 patch("pipeline.subprocess.run", side_effect=fake_convert), \
+                 patch("pipeline.time.sleep"):
+                pipeline.synthesize_paisheng(review, output, "news")
+            self.assertTrue(output.read_bytes().startswith(b"ID3"))
+            self.assertEqual(calls[1][1]["content"], "提示：以下中文配音由人工智能生成。\n编辑确认后的中文。")
+            self.assertEqual(calls[1][1]["platform"], 2)
+            self.assertEqual(calls[-1], ("/txtConvertVoice/recordDownload", {"id": 12}))
+
+    def test_paisheng_rejects_unapproved_before_provider_call(self):
+        with tempfile.TemporaryDirectory() as directory:
+            review = self.write_approved_review(directory)
+            rows = pipeline.read_review_csv(review)
+            rows[0]["review_status"] = "needs_review"
+            pipeline.write_review_csv(review, rows)
+            with patch("pipeline.paisheng_request") as request, self.assertRaises(pipeline.PipelineError):
+                pipeline.synthesize_paisheng(review, Path(directory) / "voice.mp3", "news")
+            request.assert_not_called()
+
+    def test_paisheng_oauth_token_is_cached_and_sent_in_business_headers(self):
+        with patch.dict(os.environ, {
+            "PAISHENG_API_BASE": "https://company.example/api",
+            "PAISHENG_APP_ID": "1143",
+            "PAISHENG_ACCESS_KEY": "private-key",
+            "PAISHENG_ACCESS_SECRET": "private-secret",
+        }), patch("pipeline._open", side_effect=[
+            b'{"code":200,"data":{"accessToken":"issued-token","expiresIn":7200}}',
+            b'{"code":200,"data":{}}', b'{"code":200,"data":{}}',
+        ]) as opened:
+            pipeline.paisheng_request("/txtConvertVoice/resultQuery", {"taskId": "task-1"})
+            pipeline.paisheng_request("/txtConvertVoice/resultQuery", {"taskId": "task-2"})
+        auth_request = opened.call_args_list[0].args[0]
+        self.assertEqual(auth_request.full_url, pipeline.PAISHENG_TOKEN_URL)
+        self.assertEqual(json.loads(auth_request.data), {"appId": "1143", "accessKey": "private-key", "accessSecret": "private-secret"})
+        request = opened.call_args_list[1].args[0]
+        self.assertEqual(request.full_url, "https://company.example/api/txtConvertVoice/resultQuery")
+        self.assertEqual(request.get_header("Authorization"), "issued-token")
+        self.assertEqual(request.get_header("Appid"), "1143")
+        self.assertNotIn(b"private-key", request.data)
+        self.assertEqual(opened.call_count, 3)
+
+    def test_paisheng_expired_token_refreshes_once(self):
+        with patch.dict(os.environ, {
+            "PAISHENG_API_BASE": "https://company.example/api",
+            "PAISHENG_APP_ID": "1143",
+            "PAISHENG_ACCESS_KEY": "another-key",
+            "PAISHENG_ACCESS_SECRET": "another-secret",
+        }), patch("pipeline._open", side_effect=[
+            b'{"code":200,"data":{"accessToken":"old","expiresIn":7200}}',
+            b'{"code":1001,"desc":"expired"}',
+            b'{"code":200,"data":{"accessToken":"new","expiresIn":7200}}',
+            b'{"code":200,"data":{}}',
+        ]) as opened:
+            pipeline.paisheng_request("/txtConvertVoice/resultQuery", {"taskId": "task-1"})
+        self.assertEqual(opened.call_count, 4)
+        self.assertEqual(opened.call_args.args[0].get_header("Authorization"), "new")
+
     def test_extract_segments_drops_empty_segments(self):
         result = pipeline.extract_segments(
             {

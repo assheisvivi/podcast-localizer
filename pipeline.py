@@ -18,12 +18,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 
@@ -622,6 +625,138 @@ def synthesize_edge(
         allow_unreviewed_demo, include_disclosure,
         {"tts_backend": "edge", "voice": voice},
     )
+
+
+PAISHENG_TOKEN_URL = "https://api.pai-tech.net/manage/user/oauth2/access_token"
+_paisheng_token_lock = threading.Lock()
+_paisheng_token_cache: tuple[tuple[str, str, str], str, float] | None = None
+
+
+def paisheng_config() -> tuple[str, tuple[str, str, str]]:
+    base = os.environ.get("PAISHENG_API_BASE", "").strip().rstrip("/")
+    credentials = tuple(os.environ.get(name, "").strip() for name in
+                        ("PAISHENG_APP_ID", "PAISHENG_ACCESS_KEY", "PAISHENG_ACCESS_SECRET"))
+    if not base or not all(credentials):
+        raise PipelineError("湃生万物接口需要 PAISHENG_API_BASE、PAISHENG_APP_ID、PAISHENG_ACCESS_KEY 和 PAISHENG_ACCESS_SECRET。")
+    parsed = urlparse(base)
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}):
+        raise PipelineError("湃生万物接口地址必须使用 HTTPS。")
+    return base, credentials
+
+
+def paisheng_access_token(credentials: tuple[str, str, str], force_refresh: bool = False) -> str:
+    global _paisheng_token_cache
+    with _paisheng_token_lock:
+        cached = _paisheng_token_cache
+        if not force_refresh and cached and cached[0] == credentials and time.monotonic() < cached[2]:
+            return cached[1]
+        app_id, access_key, access_secret = credentials
+        request = Request(PAISHENG_TOKEN_URL,
+            data=json.dumps({"appId": app_id, "accessKey": access_key, "accessSecret": access_secret}).encode(),
+            method="POST", headers={"Content-Type": "application/json"})
+        try:
+            result = json.loads(_open(request))
+        except (ValueError, TypeError) as exc:
+            raise PipelineError("湃生万物令牌接口返回了无效 JSON。") from exc
+        data = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(result, dict) or result.get("code") != 200 or not isinstance(data, dict):
+            raise PipelineError("湃生万物令牌请求失败；请检查服务密钥及权限。")
+        token = data.get("accessToken")
+        expires = data.get("expiresIn")
+        if not isinstance(token, str) or not token or not isinstance(expires, (int, float)) or expires <= 0:
+            raise PipelineError("湃生万物令牌响应缺少有效凭据或过期时间。")
+        _paisheng_token_cache = (credentials, token, time.monotonic() + max(0, expires - 60))
+        return token
+
+
+def paisheng_request(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    base, credentials = paisheng_config()
+    url = base + path
+    for attempt in range(2):
+        token = paisheng_access_token(credentials, force_refresh=bool(attempt))
+        request = Request(url,
+            data=None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="GET" if payload is None else "POST",
+            headers={"Content-Type": "application/json", "appId": credentials[0], "authorization": token})
+        try:
+            result = json.loads(_open(request))
+        except (ValueError, TypeError) as exc:
+            raise PipelineError("湃生万物返回了无效 JSON。") from exc
+        if isinstance(result, dict) and result.get("code") == 1001 and attempt == 0:
+            continue
+        break
+    if not isinstance(result, dict) or result.get("code") != 200:
+        raise PipelineError("湃生万物业务请求失败：" + str(result.get("desc", "未知错误") if isinstance(result, dict) else "无效响应"))
+    return result.get("data") or {}
+
+
+def paisheng_voices() -> list[dict[str, Any]]:
+    data = paisheng_request("/txtConvertVoice/getVoiceTypeInfo?source=tts")
+    voices = data.get("voiceTypList", [])
+    def flatten(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [voice for item in items for voice in ([item] + flatten(item.get("childList") or []))]
+    return flatten(voices)
+
+
+def synthesize_paisheng(
+    review_path: Path,
+    output_path: Path,
+    voice: str = "",
+    allow_unreviewed_demo: bool = False,
+    include_disclosure: bool = True,
+) -> None:
+    script, pending = build_synthesis_script(review_path, allow_unreviewed_demo, include_disclosure)
+    if len(re.sub(r"</?speak[^>]*>", "", script, flags=re.I)) > 5000:
+        raise PipelineError("湃生万物单次合成最多 5,000 字，请分段制作。")
+    catalog = paisheng_voices()
+    selected = next((item for item in catalog if item.get("voiceType") == (voice or os.environ.get("PAISHENG_VOICE_TYPE"))), None)
+    if selected is None:
+        raise PipelineError("所选湃生万物音色不在当前账号可用列表中。")
+    platform = selected.get("platform")
+    if not isinstance(platform, int):
+        raise PipelineError("湃生万物音色缺少平台编号。")
+    submitted = paisheng_request("/txtConvertVoice/submit", {
+        "content": script, "voiceType": selected["voiceType"], "platform": platform,
+        "language": "cn", "volume": 1, "speed": 1, "pitch": 1, "bizType": 1,
+    })
+    if str(submitted.get("task_status")) == "425":
+        raise PipelineError("湃生万物文本审核未通过。")
+    record = submitted.get("txtConvertVoiceInfo") or {}
+    task_id = submitted.get("task_id") or record.get("taskId")
+    record_id = record.get("id")
+    if not task_id and not record_id:
+        raise PipelineError("湃生万物没有返回可查询的任务 ID。")
+    deadline = time.monotonic() + 180
+    while True:
+        result = paisheng_request("/txtConvertVoice/resultQuery", {"taskId": task_id} if task_id else {"id": record_id})
+        status = result.get("taskStatus")
+        if status == 1:
+            break
+        if status == 2:
+            raise PipelineError("湃生万物语音合成失败。")
+        if status != 0 or time.monotonic() >= deadline:
+            raise PipelineError("湃生万物任务状态未知或等待超时，请用任务 ID 在后台核查。")
+        time.sleep(3)
+    audio_url = result.get("voiceUrl", "")
+    parsed = urlparse(audio_url)
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}):
+        raise PipelineError("湃生万物没有返回安全的音频地址。")
+    audio = _open(Request(audio_url))
+    with tempfile.TemporaryDirectory(prefix="paisheng-audio-") as directory:
+        source = Path(directory) / "source"
+        source.write_bytes(audio)
+        converted = Path(directory) / "converted.mp3"
+        process = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-codec:a", "libmp3lame", "-q:a", "3", str(converted)], capture_output=True)
+        if process.returncode != 0 or not converted.exists():
+            raise PipelineError("湃生万物音频无法转换为 MP3。")
+        mp3 = converted.read_bytes()
+    save_synthesis(output_path, script, mp3, review_path, pending, allow_unreviewed_demo, include_disclosure, {
+        "tts_backend": "paisheng", "voice": selected["voiceType"], "platform": platform,
+        "task_id": task_id, "record_id": record_id, "duration_ms": result.get("duration"),
+        "characters_submitted": len(script),
+    })
+    if record_id:
+        paisheng_request("/txtConvertVoice/recordDownload", {"id": record_id})
 
 
 def synthesize_minimax(

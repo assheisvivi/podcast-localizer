@@ -136,7 +136,7 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
         return HTTPException(403, "The AI account cannot use the selected model. Ask the owner to check provider access.")
     if "HTTP 401" in message:
         return HTTPException(503, "The AI service key is invalid or has expired. Ask the owner to update it.")
-    if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "审校表", "至少有一行")):
+    if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "湃生万物接口需要", "湃生万物令牌请求失败", "审校表", "至少有一行")):
         return HTTPException(503, "The speech or translation service is not configured.")
     return HTTPException(502, "The upstream service failed. Please try again later.")
 
@@ -170,6 +170,7 @@ def health() -> dict[str, object]:
         "sample_available": SAMPLE_AUDIO.exists() and SAMPLE_REVIEW.exists(),
         "transcription_enabled": ai_key_available,
         "tts_backends": {
+            "paisheng": all(os.environ.get(name) for name in ("PAISHENG_API_BASE", "PAISHENG_APP_ID", "PAISHENG_ACCESS_KEY", "PAISHENG_ACCESS_SECRET")),
             "edge": True,
             "minimax": bool(os.environ.get("MINIMAX_API_KEY")),
             "openai": bool(os.environ.get("OPENAI_API_KEY", "").startswith("sk-")),
@@ -177,6 +178,16 @@ def health() -> dict[str, object]:
             "openrouter": bool(os.environ.get("OPENROUTER_API_KEY")),
         },
     }
+
+
+@app.get("/api/paisheng/voices")
+def paisheng_voices(x_demo_access_code: Optional[str] = Header(default=None)) -> dict[str, object]:
+    require_demo_access(x_demo_access_code)
+    try:
+        voices = pipeline.paisheng_voices()
+    except pipeline.PipelineError as exc:
+        raise public_error(exc) from exc
+    return {"voices": [{"voiceType": item.get("voiceType"), "voiceName": item.get("voiceName"), "platform": item.get("platform")} for item in voices if item.get("voiceType")]}
 
 
 @app.post("/api/prepare")
@@ -356,12 +367,12 @@ def synthesize(
         raise HTTPException(400, "Complete and approve every Chinese segment first.")
     if sum(len(row["editor_translation_zh"]) for row in rows) > 5000:
         raise HTTPException(400, "Chinese script is too long; this prototype accepts up to 5,000 characters.")
-    if request.backend not in {"edge", "minimax", "openai", "elevenlabs", "openrouter"}:
+    if request.backend not in {"paisheng", "edge", "minimax", "openai", "elevenlabs", "openrouter"}:
         raise HTTPException(400, "Unsupported voice service.")
     if request.backend == "edge" and request.voice and request.voice not in pipeline.EDGE_VOICES:
         raise HTTPException(400, "Choose Yunxi or Xiaoxiao for the free Mandarin voice.")
     try:
-        if request.backend == "edge":
+        if request.backend in {"edge", "paisheng"}:
             provider_key = ""
         elif request.backend == "minimax":
             provider_key = pipeline.require_env_key("MINIMAX_API_KEY")
@@ -381,7 +392,9 @@ def synthesize(
         output_path = Path(directory) / "chinese_audio.mp3"
         pipeline.write_review_csv(review_path, [{key: row.get(key, "") for key in pipeline.REVIEW_FIELDS} for row in rows])
         try:
-            if request.backend == "edge":
+            if request.backend == "paisheng":
+                pipeline.synthesize_paisheng(review_path, output_path, request.voice, False, True)
+            elif request.backend == "edge":
                 pipeline.synthesize_edge(
                     review_path, output_path,
                     request.voice or "zh-CN-YunxiNeural", False, True,

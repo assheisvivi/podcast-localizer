@@ -1,5 +1,22 @@
 # 英文采访转中文配音：一分钟 MVP
 
+## 湃生万物单位后台配音
+
+网站在全部中文段落经人工批准后，可以选择“湃生万物 company voice”。服务端先查询当前账号可用音色，再提交中文终稿，按任务 ID 查询到 `taskStatus=1`，下载 `voiceUrl`，转为 MP3，并调用 `recordDownload`。试听或下载前仍须确认披露 AI 配音。密钥只保存在服务端。
+
+认证按[开发文档](https://www.pai-tech.net/docCenter.html?docCode=developmentMD)获取并缓存 `accessToken`，业务请求头使用 `appId` 和 `authorization`。须在派生万物后台“密钥管理”取得**文字转语音服务**的三项密钥，并向技术人员确认文字转语音业务接口的实际服务根地址（开发文档只指定了取令牌地址，文字转语音 Word 文档只给出相对路径）：
+
+```sh
+export PAISHENG_API_BASE='https://实际服务根地址'
+export PAISHENG_APP_ID='该服务的 appId'
+export PAISHENG_ACCESS_KEY='该服务的 accessKey'
+export PAISHENG_ACCESS_SECRET='该服务的 accessSecret'
+```
+
+`PAISHENG_API_BASE` 应是拼接 `/txtConvertVoice` 前的地址；若部署另有服务前缀，须一并包含。令牌接口固定为 `https://api.pai-tech.net/manage/user/oauth2/access_token`，服务端会在过期前刷新，业务返回 `1001` 时重取一次。服务端还需安装 `ffmpeg` 以将后台返回的 WAV 或其他音频转成 MP3。可以设置 `PAISHENG_VOICE_TYPE` 指定默认音色；网页会从账号可用音色列表选择，不能提交无权限的音色。真实调用前，须确认账号可访问 `getVoiceTypeInfo`、`submit`、`resultQuery`、`recordDownload`，并且 `voiceUrl` 可由服务器下载。当前网页仍是短音频审校原型，每次配音最多 5,000 字；60 分钟项目应分为多次审校与导出，再在音频编辑器中拼接。
+
+给技术人员的初步用量口径：最终发布中文配音总时长不超过 60 分钟。以每分钟约 250–300 个汉字估计，终稿约 1.5–1.8 万字；若预留一倍重生成与修改空间，请按最多约 120 分钟生成音频、3–3.6 万字做试用额度规划。当前网页按约一分钟短片段制作，因此可申请最多约 120 次合成提交的测试上限，单用户串行调用；如果后续验证了更长片段，可减少提交次数。每次请求低于 5,000 字。实际计费应以后台的字符数、生成时长、提交次数或套餐规则为准；查询状态的轮询次数另计，需请技术人员确认。英文录音转写和中文翻译不属于这一步的 TTS 用量。
+
 这是一个为国际新闻编辑设计的最小可行版本：英文音频经过转写和中文初译后，程序会强制暂停，等待记者逐段核对，再生成中文配音。
 
 项目介绍页位于 [`docs/index.html`](docs/index.html)，审校工作台位于 [`docs/app.html`](docs/app.html)。GitHub 仓库的 **Settings → Pages → Build and deployment** 已设为 **Deploy from a branch**，来源是 `main` 分支的 `/docs` 文件夹。工作台需要运行根目录的 FastAPI 服务；仅用 GitHub Pages 发布 `docs/` 时，上传和合成接口不会运行。公开仓库不包含本地课程记录、研究资料、采访或演示音频，以及 `runs/` 中的审校与生成结果。下面的 `trump_victory_speech_65s.mp3` 路径是本地演示样本；从公开仓库克隆后，请换成自己有权使用的音频文件。

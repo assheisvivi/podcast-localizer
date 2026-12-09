@@ -165,6 +165,20 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(response.media_type, "audio/mpeg")
         self.assertEqual(voice.call_args.args[2:4], ("minimax/speech-2.8-hd", "male-qn-qingse"))
 
+    def test_approved_rows_can_use_paisheng_voice(self):
+        def fake_synthesis(review_path, output_path, *args):
+            output_path.write_bytes(b"ID3" + b"x" * 1200)
+        session = web.create_session([review_row().model_dump()], [])
+        with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret"}), \
+             patch.object(web.pipeline, "synthesize_paisheng", side_effect=fake_synthesis) as voice:
+            web.review(web.ReviewRequest(session_id=session["session_id"], rows=[review_row(status="approved", final="你好。")]), "secret")
+            response = web.synthesize(web.SynthesizeRequest(
+                session_id=session["session_id"], backend="paisheng", voice="news", disclosure_confirmed=True
+            ), "secret")
+        self.assertEqual(response.media_type, "audio/mpeg")
+        self.assertTrue(response.body.startswith(b"ID3"))
+        self.assertEqual(voice.call_args.args[2], "news")
+
     def test_free_edge_mp3_needs_no_voice_key(self):
         def fake_synthesis(review_path, output_path, *args):
             output_path.write_bytes(b"ID3" + b"x" * 1200)

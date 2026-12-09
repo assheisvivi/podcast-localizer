@@ -22,6 +22,14 @@ services:
         sync: false
       - key: MINIMAX_API_KEY
         sync: false
+      - key: PAISHENG_API_BASE
+        sync: false
+      - key: PAISHENG_APP_ID
+        sync: false
+      - key: PAISHENG_ACCESS_KEY
+        sync: false
+      - key: PAISHENG_ACCESS_SECRET
+        sync: false
       - key: MAX_PREPARES_PER_DAY
         value: "20"
       - key: MAX_SYNTHESIS_PER_DAY
