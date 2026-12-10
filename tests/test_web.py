@@ -50,8 +50,10 @@ class WebApiTests(unittest.TestCase):
     def test_paisheng_voice_route_errors_identify_api_prefix_or_login(self):
         missing_route = web.public_error(web.pipeline.PipelineError("湃生万物接口HTTP错误（status=404）。"))
         login_required = web.public_error(web.pipeline.PipelineError("湃生万物业务请求失败（code=10003）。"))
+        provider_error = web.public_error(web.pipeline.PipelineError("湃生万物业务请求失败（code=10000）。"))
         self.assertIn("PAISHENG_API_BASE", missing_route.detail)
         self.assertIn("OAuth", login_required.detail)
+        self.assertIn("10000", provider_error.detail)
 
     def test_openrouter_key_marks_live_processing_configured(self):
         with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": "sk-or-test"}):

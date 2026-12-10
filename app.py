@@ -12,6 +12,7 @@ import io
 import logging
 import json
 import os
+import re
 import tempfile
 import secrets
 from contextlib import asynccontextmanager
@@ -43,7 +44,6 @@ SAMPLE_REVIEW = ROOT / "runs/trump_demo_local/review.csv"
 
 
 def qa_flags(row: dict[str, str], glossary: list[dict[str, str]]) -> list[str]:
-    import re
     source = row["english_transcript"]
     target = row["ai_translation_zh"]
     flags = []
@@ -153,6 +153,9 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
     if message.startswith("湃生万物业务请求失败"):
         if "code=10003" in message:
             return HTTPException(502, "Paisheng voice endpoint requires a login session. Ask Paisheng whether this TTS API accepts OAuth appId and authorization headers.")
+        match = re.search(r"code=(\d+)", message)
+        if match:
+            return HTTPException(502, f"Paisheng voice API returned code {match.group(1)}. Check voice-service permissions with Paisheng support.")
         return HTTPException(502, "Paisheng voice API rejected the request. Check PAISHENG_API_BASE and voice-service permissions in Render.")
     if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "审校表", "至少有一行")):
         return HTTPException(503, "The speech or translation service is not configured.")
@@ -182,6 +185,7 @@ def health() -> dict[str, object]:
     )
     return {
         "status": "ok",
+        "deploy_commit": os.environ.get("RENDER_GIT_COMMIT", "")[:12],
         "review_storage": review_store.backend(),
         "processing_enabled": bool(os.environ.get("DEMO_ACCESS_CODE") and ai_key_available),
         "ai_provider": provider if ai_key_available else "",
