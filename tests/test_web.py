@@ -54,6 +54,8 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("PAISHENG_API_BASE", missing_route.detail)
         self.assertIn("OAuth", login_required.detail)
         self.assertIn("10000", provider_error.detail)
+        failed_voice = web.public_error(web.pipeline.PipelineError("湃生万物所选音色合成失败（provider_code=50001）。"))
+        self.assertIn("50001", failed_voice.detail)
 
     def test_openrouter_key_marks_live_processing_configured(self):
         with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": "sk-or-test"}):

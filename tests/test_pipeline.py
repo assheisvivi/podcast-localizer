@@ -58,7 +58,10 @@ class PipelineTests(unittest.TestCase):
             review = self.write_approved_review(directory)
             output = Path(directory) / "company.mp3"
             responses = [
-                {"voiceTypList": [{"voiceType": "news", "voiceName": "News", "platform": 2}]},
+                {"voiceTypList": [
+                    {"voiceType": "unavailable", "voiceName": "Unavailable", "platform": 2},
+                    {"voiceType": "BV001_streaming", "voiceName": "News", "platform": 1},
+                ]},
                 {"task_id": "task-1", "task_status": 0},
                 {"task_status": 3},
                 {"task_status": 1, "audio_url": "https://audio.example/test.wav"},
@@ -74,10 +77,11 @@ class PipelineTests(unittest.TestCase):
                  patch("pipeline._open", return_value=b"RIFF" + b"x" * 1200), \
                  patch("pipeline.subprocess.run", side_effect=fake_convert), \
                  patch("pipeline.time.sleep"):
-                pipeline.synthesize_paisheng(review, output, "news")
+                pipeline.synthesize_paisheng(review, output)
             self.assertTrue(output.read_bytes().startswith(b"ID3"))
             self.assertEqual(calls[1][1]["content"], "提示：以下中文配音由人工智能生成。\n编辑确认后的中文。")
-            self.assertEqual(calls[1][1]["platform"], 2)
+            self.assertEqual(calls[1][1]["voiceType"], "BV001_streaming")
+            self.assertEqual(calls[1][1]["platform"], 1)
             self.assertEqual(calls[1][0], "/txtConvertVoice/testSubmitTtsVoiceTask")
             self.assertEqual(calls[-1], ("/txtConvertVoice/testGetTtsVoiceInfo?taskId=task-1", None))
 
@@ -90,6 +94,18 @@ class PipelineTests(unittest.TestCase):
             with patch("pipeline.paisheng_request") as request, self.assertRaises(pipeline.PipelineError):
                 pipeline.synthesize_paisheng(review, Path(directory) / "voice.mp3", "news")
             request.assert_not_called()
+
+    def test_paisheng_reports_provider_voice_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            review = self.write_approved_review(directory)
+            responses = [
+                {"voiceTypList": [{"voiceType": "failing", "platform": 2}]},
+                {"task_id": "task-1", "task_status": 0},
+                {"code": 500, "message": "Backend error code: 50001, 合成失败"},
+            ]
+            with patch("pipeline.paisheng_request", side_effect=responses), \
+                 self.assertRaisesRegex(pipeline.PipelineError, "provider_code=50001"):
+                pipeline.synthesize_paisheng(review, Path(directory) / "voice.mp3", "failing")
 
     def test_paisheng_oauth_token_is_cached_and_sent_in_business_headers(self):
         with patch.dict(os.environ, {

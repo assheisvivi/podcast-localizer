@@ -157,6 +157,14 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
         if match:
             return HTTPException(502, f"Paisheng voice API returned code {match.group(1)}. Check voice-service permissions with Paisheng support.")
         return HTTPException(502, "Paisheng voice API rejected the request. Check PAISHENG_API_BASE and voice-service permissions in Render.")
+    if message.startswith("湃生万物所选音色合成失败"):
+        match = re.search(r"provider_code=(\d+)", message)
+        code = f" (provider code {match.group(1)})" if match else ""
+        return HTTPException(502, f"Paisheng could not synthesize with the selected voice{code}. Choose another voice.")
+    if message.startswith("湃生万物语音合成失败"):
+        return HTTPException(502, "Paisheng reported that synthesis failed. Choose another voice and try again.")
+    if message.startswith("湃生万物任务状态未知或等待超时"):
+        return HTTPException(504, "Paisheng did not return a completed audio task in time. Try again later.")
     if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "审校表", "至少有一行")):
         return HTTPException(503, "The speech or translation service is not configured.")
     return HTTPException(502, "The upstream service failed. Please try again later.")

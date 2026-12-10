@@ -707,7 +707,9 @@ def paisheng_voices() -> list[dict[str, Any]]:
     voices = data.get("voiceTypList", [])
     def flatten(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [voice for item in items for voice in ([item] + flatten(item.get("childList") or []))]
-    return flatten(voices)
+    catalog = flatten(voices)
+    preferred = os.environ.get("PAISHENG_VOICE_TYPE", "").strip() or "BV001_streaming"
+    return sorted(catalog, key=lambda item: item.get("voiceType") != preferred)
 
 
 def synthesize_paisheng(
@@ -721,7 +723,9 @@ def synthesize_paisheng(
     if len(re.sub(r"</?speak[^>]*>", "", script, flags=re.I)) > 5000:
         raise PipelineError("湃生万物单次合成最多 5,000 字，请分段制作。")
     catalog = paisheng_voices()
-    selected = next((item for item in catalog if item.get("voiceType") == (voice or os.environ.get("PAISHENG_VOICE_TYPE"))), None)
+    selected_voice = voice or os.environ.get("PAISHENG_VOICE_TYPE", "").strip() or next(
+        (item.get("voiceType") for item in catalog if item.get("voiceType")), "")
+    selected = next((item for item in catalog if item.get("voiceType") == selected_voice), None)
     if selected is None:
         raise PipelineError("所选湃生万物音色不在当前账号可用列表中。")
     platform = selected.get("platform")
@@ -739,6 +743,10 @@ def synthesize_paisheng(
     deadline = time.monotonic() + 180
     while True:
         result = paisheng_request(f"/txtConvertVoice/testGetTtsVoiceInfo?taskId={quote(str(task_id), safe='')}")
+        if result.get("code") not in (None, 0, 200):
+            match = re.search(r"Backend error code:\s*(\d+)", str(result.get("message", "")))
+            provider_code = match.group(1) if match else str(result["code"])
+            raise PipelineError(f"湃生万物所选音色合成失败（provider_code={provider_code}）。")
         status = str(result.get("task_status"))
         if status == "1":
             break
