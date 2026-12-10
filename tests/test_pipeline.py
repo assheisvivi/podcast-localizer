@@ -108,6 +108,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(json.loads(auth_request.data), {"appId": "1143", "accessKey": "private-key", "accessSecret": "private-secret"})
         request = opened.call_args_list[1].args[0]
         self.assertEqual(request.full_url, "https://company.example/api/txtConvertVoice/resultQuery")
+        self.assertEqual(request.get_header("Clientname"), "THEPAPERWWW")
         self.assertEqual(request.get_header("Authorization"), "issued-token")
         self.assertEqual(request.get_header("Appid"), "1143")
         self.assertNotIn(b"private-key", request.data)

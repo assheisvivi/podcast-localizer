@@ -678,7 +678,12 @@ def paisheng_request(path: str, payload: dict[str, Any] | None = None) -> dict[s
         request = Request(url,
             data=None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             method="GET" if payload is None else "POST",
-            headers={"Content-Type": "application/json", "appId": credentials[0], "authorization": token})
+            headers={
+                "Content-Type": "application/json",
+                "ClientName": os.environ.get("PAISHENG_CLIENT_NAME", "THEPAPERWWW").strip() or "THEPAPERWWW",
+                "appId": credentials[0],
+                "authorization": token,
+            })
         try:
             result = json.loads(_open(request))
         except PipelineError as exc:
