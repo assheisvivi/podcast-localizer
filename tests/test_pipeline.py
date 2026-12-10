@@ -53,16 +53,15 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(pipeline.PipelineError):
                 pipeline.synthesize_edge(review_path, Path(directory) / "voice.mp3")
 
-    def test_paisheng_submit_poll_download_and_record(self):
+    def test_paisheng_oauth_submit_poll_and_download(self):
         with tempfile.TemporaryDirectory() as directory:
             review = self.write_approved_review(directory)
             output = Path(directory) / "company.mp3"
             responses = [
                 {"voiceTypList": [{"voiceType": "news", "voiceName": "News", "platform": 2}]},
-                {"task_id": "task-1", "txtConvertVoiceInfo": {"id": 12}},
-                {"taskStatus": 0},
-                {"taskStatus": 1, "voiceUrl": "https://audio.example/test.wav", "duration": 2000},
-                {},
+                {"task_id": "task-1", "task_status": 0},
+                {"task_status": 3},
+                {"task_status": 1, "audio_url": "https://audio.example/test.wav"},
             ]
             calls = []
             def fake_request(path, payload=None):
@@ -79,7 +78,8 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(output.read_bytes().startswith(b"ID3"))
             self.assertEqual(calls[1][1]["content"], "提示：以下中文配音由人工智能生成。\n编辑确认后的中文。")
             self.assertEqual(calls[1][1]["platform"], 2)
-            self.assertEqual(calls[-1], ("/txtConvertVoice/recordDownload", {"id": 12}))
+            self.assertEqual(calls[1][0], "/txtConvertVoice/testSubmitTtsVoiceTask")
+            self.assertEqual(calls[-1], ("/txtConvertVoice/testGetTtsVoiceInfo?taskId=task-1", None))
 
     def test_paisheng_rejects_unapproved_before_provider_call(self):
         with tempfile.TemporaryDirectory() as directory:

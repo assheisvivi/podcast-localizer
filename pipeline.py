@@ -727,29 +727,27 @@ def synthesize_paisheng(
     platform = selected.get("platform")
     if not isinstance(platform, int):
         raise PipelineError("湃生万物音色缺少平台编号。")
-    submitted = paisheng_request("/txtConvertVoice/submit", {
+    submitted = paisheng_request("/txtConvertVoice/testSubmitTtsVoiceTask", {
         "content": script, "voiceType": selected["voiceType"], "platform": platform,
         "language": "cn", "volume": 1, "speed": 1, "pitch": 1, "bizType": 1,
     })
     if str(submitted.get("task_status")) == "425":
         raise PipelineError("湃生万物文本审核未通过。")
-    record = submitted.get("txtConvertVoiceInfo") or {}
-    task_id = submitted.get("task_id") or record.get("taskId")
-    record_id = record.get("id")
-    if not task_id and not record_id:
+    task_id = submitted.get("task_id")
+    if not task_id:
         raise PipelineError("湃生万物没有返回可查询的任务 ID。")
     deadline = time.monotonic() + 180
     while True:
-        result = paisheng_request("/txtConvertVoice/resultQuery", {"taskId": task_id} if task_id else {"id": record_id})
-        status = result.get("taskStatus")
-        if status == 1:
+        result = paisheng_request(f"/txtConvertVoice/testGetTtsVoiceInfo?taskId={quote(str(task_id), safe='')}")
+        status = str(result.get("task_status"))
+        if status == "1":
             break
-        if status == 2:
+        if status in {"2", "425"}:
             raise PipelineError("湃生万物语音合成失败。")
-        if status != 0 or time.monotonic() >= deadline:
+        if status not in {"0", "3"} or time.monotonic() >= deadline:
             raise PipelineError("湃生万物任务状态未知或等待超时，请用任务 ID 在后台核查。")
-        time.sleep(3)
-    audio_url = result.get("voiceUrl", "")
+        time.sleep(5)
+    audio_url = result.get("audio_url", "")
     parsed = urlparse(audio_url)
     if parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}):
         raise PipelineError("湃生万物没有返回安全的音频地址。")
@@ -764,11 +762,9 @@ def synthesize_paisheng(
         mp3 = converted.read_bytes()
     save_synthesis(output_path, script, mp3, review_path, pending, allow_unreviewed_demo, include_disclosure, {
         "tts_backend": "paisheng", "voice": selected["voiceType"], "platform": platform,
-        "task_id": task_id, "record_id": record_id, "duration_ms": result.get("duration"),
+        "task_id": task_id,
         "characters_submitted": len(script),
     })
-    if record_id:
-        paisheng_request("/txtConvertVoice/recordDownload", {"id": record_id})
 
 
 def synthesize_minimax(
