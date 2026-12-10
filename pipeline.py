@@ -660,7 +660,8 @@ def paisheng_access_token(credentials: tuple[str, str, str], force_refresh: bool
             raise PipelineError("湃生万物令牌接口返回了无效 JSON。") from exc
         data = result.get("data") if isinstance(result, dict) else None
         if not isinstance(result, dict) or result.get("code") != 200 or not isinstance(data, dict):
-            raise PipelineError("湃生万物令牌请求失败；请检查服务密钥及权限。")
+            code = result.get("code") if isinstance(result, dict) else None
+            raise PipelineError(f"湃生万物令牌请求失败（code={code}）。")
         token = data.get("accessToken")
         expires = data.get("expiresIn")
         if not isinstance(token, str) or not token or not isinstance(expires, (int, float)) or expires <= 0:

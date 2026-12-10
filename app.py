@@ -136,7 +136,17 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
         return HTTPException(403, "The AI account cannot use the selected model. Ask the owner to check provider access.")
     if "HTTP 401" in message:
         return HTTPException(503, "The AI service key is invalid or has expired. Ask the owner to update it.")
-    if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "湃生万物接口需要", "湃生万物令牌请求失败", "审校表", "至少有一行")):
+    if message.startswith("湃生万物接口需要"):
+        return HTTPException(503, "Paisheng voice service settings are incomplete in Render.")
+    if message.startswith("湃生万物令牌请求失败"):
+        if "code=1002" in message:
+            return HTTPException(503, "Paisheng rejected the appId. Check PAISHENG_APP_ID in Render.")
+        if "code=1003" in message:
+            return HTTPException(503, "Paisheng rejected the accessKey or accessSecret. Check the voice-service keys in Render.")
+        return HTTPException(503, "Paisheng token request failed. Check the voice-service credentials and permissions in Render.")
+    if message.startswith("湃生万物业务请求失败"):
+        return HTTPException(502, "Paisheng voice API rejected the request. Check PAISHENG_API_BASE and voice-service permissions in Render.")
+    if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "审校表", "至少有一行")):
         return HTTPException(503, "The speech or translation service is not configured.")
     return HTTPException(502, "The upstream service failed. Please try again later.")
 

@@ -40,6 +40,13 @@ class WebApiTests(unittest.TestCase):
         with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": ""}):
             self.assertFalse(web.health()["processing_enabled"])
 
+    def test_paisheng_token_errors_identify_provider_without_leaking_credentials(self):
+        invalid_app = web.public_error(web.pipeline.PipelineError("湃生万物令牌请求失败（code=1002）。"))
+        invalid_secret = web.public_error(web.pipeline.PipelineError("湃生万物令牌请求失败（code=1003）。"))
+        self.assertEqual(invalid_app.status_code, 503)
+        self.assertIn("PAISHENG_APP_ID", invalid_app.detail)
+        self.assertIn("accessKey or accessSecret", invalid_secret.detail)
+
     def test_openrouter_key_marks_live_processing_configured(self):
         with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": "sk-or-test"}):
             health = web.health()
