@@ -681,13 +681,19 @@ def paisheng_request(path: str, payload: dict[str, Any] | None = None) -> dict[s
             headers={"Content-Type": "application/json", "appId": credentials[0], "authorization": token})
         try:
             result = json.loads(_open(request))
+        except PipelineError as exc:
+            match = re.search(r"HTTP (\d{3})", str(exc))
+            if match:
+                raise PipelineError(f"湃生万物接口HTTP错误（status={match.group(1)}）。") from exc
+            raise PipelineError("湃生万物接口网络错误。") from exc
         except (ValueError, TypeError) as exc:
             raise PipelineError("湃生万物返回了无效 JSON。") from exc
         if isinstance(result, dict) and result.get("code") == 1001 and attempt == 0:
             continue
         break
     if not isinstance(result, dict) or result.get("code") != 200:
-        raise PipelineError("湃生万物业务请求失败：" + str(result.get("desc", "未知错误") if isinstance(result, dict) else "无效响应"))
+        code = result.get("code") if isinstance(result, dict) else None
+        raise PipelineError(f"湃生万物业务请求失败（code={code}）。")
     return result.get("data") or {}
 
 

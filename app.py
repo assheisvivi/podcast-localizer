@@ -130,6 +130,12 @@ def require_demo_access(code: Optional[str]) -> None:
 def public_error(exc: pipeline.PipelineError) -> HTTPException:
     # Provider errors can include request details; keep those out of responses.
     message = str(exc)
+    if message.startswith("湃生万物接口HTTP错误"):
+        if "status=404" in message:
+            return HTTPException(502, "Paisheng voice endpoint returned HTTP 404. Check PAISHENG_API_BASE and its business API prefix in Render.")
+        return HTTPException(502, "Paisheng voice endpoint returned an HTTP error. Check its business API URL and permissions in Render.")
+    if message.startswith("湃生万物接口网络错误"):
+        return HTTPException(502, "Paisheng voice endpoint could not be reached. Check PAISHENG_API_BASE in Render.")
     if "HTTP 402" in message:
         return HTTPException(402, "The AI account has no available credits. The classroom demo is still available.")
     if "HTTP 403" in message:
@@ -145,6 +151,8 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
             return HTTPException(503, "Paisheng rejected the accessKey or accessSecret. Check the voice-service keys in Render.")
         return HTTPException(503, "Paisheng token request failed. Check the voice-service credentials and permissions in Render.")
     if message.startswith("湃生万物业务请求失败"):
+        if "code=10003" in message:
+            return HTTPException(502, "Paisheng voice endpoint requires a login session. Ask Paisheng whether this TTS API accepts OAuth appId and authorization headers.")
         return HTTPException(502, "Paisheng voice API rejected the request. Check PAISHENG_API_BASE and voice-service permissions in Render.")
     if message.startswith(("未检测到", "OPENAI_API_KEY 看起来", "审校表", "至少有一行")):
         return HTTPException(503, "The speech or translation service is not configured.")
