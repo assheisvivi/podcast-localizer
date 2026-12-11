@@ -212,6 +212,15 @@ def health() -> dict[str, object]:
     }
 
 
+PAISHENG_VERIFIED_VOICE_TYPES = frozenset("""
+BV001_streaming BV406_streaming BV001_V2_streaming BV002_streaming BV011_streaming
+BV407_streaming BV701_V2_streaming BV006_streaming BV402_streaming BV401_streaming
+BV064_streaming BV410_streaming BV158_streaming BV142_streaming BV159_streaming
+BV412_streaming BV408_streaming BV157_streaming BV119_streaming BV417_streaming
+BV050_streaming BR001_streaming BV415_streaming BV008_streaming BV419_streaming
+""".split())
+
+
 @app.get("/api/paisheng/voices")
 def paisheng_voices(x_demo_access_code: Optional[str] = Header(default=None)) -> dict[str, object]:
     require_demo_access(x_demo_access_code)
@@ -219,7 +228,12 @@ def paisheng_voices(x_demo_access_code: Optional[str] = Header(default=None)) ->
         voices = pipeline.paisheng_voices()
     except pipeline.PipelineError as exc:
         raise public_error(exc) from exc
-    return {"voices": [{"voiceType": item.get("voiceType"), "voiceName": item.get("voiceName"), "platform": item.get("platform")} for item in voices if item.get("voiceType")]}
+    return {"voices": [{
+        "voiceType": item.get("voiceType"),
+        "voiceName": item.get("voiceName"),
+        "platform": item.get("platform"),
+        "verified": item.get("voiceType") in PAISHENG_VERIFIED_VOICE_TYPES,
+    } for item in voices if item.get("voiceType")]}
 
 
 @app.post("/api/prepare")

@@ -59,6 +59,16 @@ class WebApiTests(unittest.TestCase):
         english_voice = web.public_error(web.pipeline.PipelineError("湃生万物所选音色合成失败（provider_code=40001）。"))
         self.assertIn("cannot synthesize Chinese", english_voice.detail)
 
+    def test_paisheng_voice_catalog_marks_tested_chinese_voices(self):
+        with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret"}), \
+             patch.object(web.pipeline, "paisheng_voices", return_value=[
+                 {"voiceType": "BV701_V2_streaming", "voiceName": "Daily", "platform": 1},
+                 {"voiceType": "Chinese (Mandarin)_Radio_Host", "voiceName": "Radio", "platform": 2},
+             ]):
+            voices = web.paisheng_voices("secret")["voices"]
+        self.assertTrue(voices[0]["verified"])
+        self.assertFalse(voices[1]["verified"])
+
     def test_openrouter_key_marks_live_processing_configured(self):
         with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret", "OPENAI_API_KEY": "", "OPENROUTER_API_KEY": "sk-or-test"}):
             health = web.health()
