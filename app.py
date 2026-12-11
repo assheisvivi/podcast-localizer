@@ -160,6 +160,8 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
     if message.startswith("湃生万物所选音色合成失败"):
         match = re.search(r"provider_code=(\d+)", message)
         code = f" (provider code {match.group(1)})" if match else ""
+        if match and match.group(1) == "40001":
+            return HTTPException(502, "The selected Paisheng voice cannot synthesize Chinese text (provider code 40001). Choose a Chinese voice.")
         return HTTPException(502, f"Paisheng could not synthesize with the selected voice{code}. Choose another voice.")
     if message.startswith("湃生万物语音合成失败"):
         return HTTPException(502, "Paisheng reported that synthesis failed. Choose another voice and try again.")

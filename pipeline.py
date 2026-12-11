@@ -743,10 +743,11 @@ def synthesize_paisheng(
     deadline = time.monotonic() + 180
     while True:
         result = paisheng_request(f"/txtConvertVoice/testGetTtsVoiceInfo?taskId={quote(str(task_id), safe='')}")
+        match = re.search(r"Backend error code:\s*(\d+)", str(result.get("message", "")))
+        if match:
+            raise PipelineError(f"湃生万物所选音色合成失败（provider_code={match.group(1)}）。")
         if result.get("code") not in (None, 0, 200):
-            match = re.search(r"Backend error code:\s*(\d+)", str(result.get("message", "")))
-            provider_code = match.group(1) if match else str(result["code"])
-            raise PipelineError(f"湃生万物所选音色合成失败（provider_code={provider_code}）。")
+            raise PipelineError(f"湃生万物所选音色合成失败（provider_code={result['code']}）。")
         status = str(result.get("task_status"))
         if status == "1":
             break

@@ -107,6 +107,18 @@ class PipelineTests(unittest.TestCase):
                  self.assertRaisesRegex(pipeline.PipelineError, "provider_code=50001"):
                 pipeline.synthesize_paisheng(review, Path(directory) / "voice.mp3", "failing")
 
+    def test_paisheng_reports_backend_error_even_with_zero_inner_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            review = self.write_approved_review(directory)
+            responses = [
+                {"voiceTypList": [{"voiceType": "english", "platform": 1}]},
+                {"task_id": "task-2", "task_status": 0},
+                {"code": 0, "message": "Backend error code: 40001, 没有可以合成的有效字符"},
+            ]
+            with patch("pipeline.paisheng_request", side_effect=responses), \
+                 self.assertRaisesRegex(pipeline.PipelineError, "provider_code=40001"):
+                pipeline.synthesize_paisheng(review, Path(directory) / "voice.mp3", "english")
+
     def test_paisheng_oauth_token_is_cached_and_sent_in_business_headers(self):
         with patch.dict(os.environ, {
             "PAISHENG_API_BASE": "https://company.example/api",
