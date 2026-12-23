@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import io
 import os
 import tempfile
@@ -138,6 +139,10 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(result["segment_count"], 1)
         self.assertEqual(result["rows"][0]["review_status"], "needs_review")
         self.assertTrue(result["session_id"])
+        self.assertEqual(
+            web.review_store.get_session(result["session_id"])["source_sha256"],
+            hashlib.sha256(b"a" * 2000).hexdigest(),
+        )
         self.assertEqual(translate.call_args.args[-1], "A short interview")
 
     def test_prepare_rejects_oversize_audio_before_provider_call(self):
@@ -179,6 +184,41 @@ class WebApiTests(unittest.TestCase):
             )
         self.assertEqual(response.media_type, "audio/mpeg")
         self.assertTrue(response.body.startswith(b"ID3"))
+
+    def test_bilingual_mix_requires_same_source_and_uses_approved_script(self):
+        original = b"source-audio" * 120
+        session = web.create_session(
+            [review_row().model_dump()], [], hashlib.sha256(original).hexdigest()
+        )
+        with patch.dict(os.environ, {"DEMO_ACCESS_CODE": "secret"}), \
+             patch.object(web.pipeline, "synthesize_edge") as voice, \
+             patch.object(web.pipeline, "mix_original_and_chinese") as mix:
+            web.review(web.ReviewRequest(session_id=session["session_id"], rows=[review_row(status="approved", final="你好。")]), "secret")
+            with self.assertRaises(HTTPException) as caught:
+                asyncio.run(web.synthesize_mix(
+                    audio=UploadFile(file=io.BytesIO(b"other-audio" * 120), filename="clip.mp3"),
+                    session_id=session["session_id"], disclosure_confirmed=True,
+                    x_demo_access_code="secret", backend="edge", voice="",
+                ))
+            self.assertEqual(caught.exception.status_code, 400)
+            voice.assert_not_called()
+
+            def fake_voice(_review, output, *_args):
+                output.write_bytes(b"ID3" + b"v" * 1200)
+            def fake_mix(source, _voice, output, rows):
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(rows[0]["editor_translation_zh"], "你好。")
+                output.write_bytes(b"ID3" + b"m" * 1200)
+            voice.side_effect = fake_voice
+            mix.side_effect = fake_mix
+            result = asyncio.run(web.synthesize_mix(
+                audio=UploadFile(file=io.BytesIO(original), filename="clip.mp3"),
+                session_id=session["session_id"], disclosure_confirmed=True,
+                x_demo_access_code="secret", backend="edge", voice="",
+            ))
+        self.assertIn("english_chinese_mix.mp3", result.headers["content-disposition"])
+        self.assertEqual(result.body[3:4], b"m")
+        self.assertFalse(voice.call_args.args[4])
 
     def test_approved_rows_can_use_openrouter_voice(self):
         def fake_synthesis(review_path, output_path, *args):

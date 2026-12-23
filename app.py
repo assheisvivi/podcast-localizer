@@ -7,6 +7,7 @@ directory during one request. No visitor receives the provider API keys.
 from __future__ import annotations
 
 import hmac
+import hashlib
 import csv
 import io
 import logging
@@ -64,10 +65,10 @@ def qa_flags(row: dict[str, str], glossary: list[dict[str, str]]) -> list[str]:
     return flags
 
 
-def create_session(rows: list[dict[str, str]], glossary: list[dict[str, str]]) -> dict[str, object]:
+def create_session(rows: list[dict[str, str]], glossary: list[dict[str, str]], source_sha256: str = "") -> dict[str, object]:
     session_id = secrets.token_urlsafe(24)
     enriched = [{**row, "qa_flags": qa_flags(row, glossary), "error_type": ""} for row in rows]
-    review_store.create_session(session_id, {"rows": enriched, "glossary": glossary})
+    review_store.create_session(session_id, {"rows": enriched, "glossary": glossary, "source_sha256": source_sha256})
     return {"session_id": session_id, "rows": enriched, "segment_count": len(enriched)}
 
 
@@ -275,11 +276,13 @@ async def prepare(
     with tempfile.TemporaryDirectory(prefix="journalism-ai-web-") as directory:
         audio_path = Path(directory) / ("recording" + suffix)
         total = 0
+        source_digest = hashlib.sha256()
         with audio_path.open("wb") as target:
             while chunk := await audio.read(256 * 1024):
                 total += len(chunk)
                 if total > MAX_AUDIO_BYTES:
                     raise HTTPException(413, "Audio exceeds 20 MB. Trim or compress the clip first.")
+                source_digest.update(chunk)
                 target.write(chunk)
         if total < 1024:
             raise HTTPException(400, "Audio file is empty or too small.")
@@ -318,7 +321,7 @@ async def prepare(
             )
             safe_error = public_error(exc)
             raise HTTPException(safe_error.status_code, f"{stage.capitalize()} failed. {safe_error.detail}") from exc
-    return create_session(rows, glossary)
+    return create_session(rows, glossary, source_digest.hexdigest())
 
 
 @app.get("/api/glossary")
@@ -336,7 +339,7 @@ def sample(x_demo_access_code: Optional[str] = Header(default=None)) -> dict[str
     for row in rows:
         row["review_status"] = "needs_review"
         row["editor_translation_zh"] = ""
-    return create_session(rows, pipeline.load_glossary(ROOT / "config/glossary.csv"))
+    return create_session(rows, pipeline.load_glossary(ROOT / "config/glossary.csv"), hashlib.sha256(SAMPLE_AUDIO.read_bytes()).hexdigest())
 
 
 @app.get("/api/sample-audio")
@@ -405,6 +408,53 @@ def synthesize(
     request: SynthesizeRequest,
     x_demo_access_code: Optional[str] = Header(default=None),
 ) -> Response:
+    return render_synthesis(request, x_demo_access_code)
+
+
+@app.post("/api/synthesize-mix")
+async def synthesize_mix(
+    audio: UploadFile = File(...),
+    session_id: str = Form(...),
+    backend: str = Form("edge"),
+    voice: str = Form(""),
+    disclosure_confirmed: bool = Form(False),
+    x_demo_access_code: Optional[str] = Header(default=None),
+) -> Response:
+    require_demo_access(x_demo_access_code)
+    session = review_store.get_session(session_id)
+    if session is None:
+        raise HTTPException(404, "Review session expired. Upload audio again.")
+    expected_hash = session.get("source_sha256")
+    if not expected_hash:
+        raise HTTPException(400, "This session has no source audio fingerprint. Upload and prepare the clip again.")
+    suffix = Path(audio.filename or "").suffix.lower()
+    if suffix not in ALLOWED_SUFFIXES:
+        raise HTTPException(415, "Upload MP3, M4A, WAV, OGG, or WebM audio.")
+    with tempfile.TemporaryDirectory(prefix="journalism-ai-mix-") as directory:
+        source_path = Path(directory) / ("source" + suffix)
+        digest = hashlib.sha256()
+        total = 0
+        with source_path.open("wb") as target:
+            while chunk := await audio.read(256 * 1024):
+                total += len(chunk)
+                if total > MAX_AUDIO_BYTES:
+                    raise HTTPException(413, "Audio exceeds 20 MB.")
+                digest.update(chunk)
+                target.write(chunk)
+        if total < 1024 or not hmac.compare_digest(digest.hexdigest(), expected_hash):
+            raise HTTPException(400, "Choose the same English audio file used for this review.")
+        return render_synthesis(
+            SynthesizeRequest(session_id=session_id, backend=backend, voice=voice,
+                              disclosure_confirmed=disclosure_confirmed),
+            x_demo_access_code, source_path,
+        )
+
+
+def render_synthesis(
+    request: SynthesizeRequest,
+    x_demo_access_code: Optional[str],
+    source_audio_path: Optional[Path] = None,
+) -> Response:
     require_demo_access(x_demo_access_code)
     rows = session_rows(request.session_id)
     if not request.disclosure_confirmed:
@@ -437,47 +487,55 @@ def synthesize(
         review_path = Path(directory) / "review.csv"
         output_path = Path(directory) / "chinese_audio.mp3"
         pipeline.write_review_csv(review_path, [{key: row.get(key, "") for key in pipeline.REVIEW_FIELDS} for row in rows])
+        include_disclosure = source_audio_path is None
         try:
             if request.backend == "paisheng":
-                pipeline.synthesize_paisheng(review_path, output_path, request.voice, False, True)
+                pipeline.synthesize_paisheng(review_path, output_path, request.voice, False, include_disclosure)
             elif request.backend == "edge":
                 pipeline.synthesize_edge(
                     review_path, output_path,
-                    request.voice or "zh-CN-YunxiNeural", False, True,
+                    request.voice or "zh-CN-YunxiNeural", False, include_disclosure,
                 )
             elif request.backend == "minimax":
                 pipeline.synthesize_minimax(
                     review_path, output_path, "speech-2.8-hd",
-                    request.voice or "male-qn-qingse", 0.96, False, True,
+                    request.voice or "male-qn-qingse", 0.96, False, include_disclosure,
                     provider_key,
                 )
             elif request.backend == "openai":
                 pipeline.synthesize(
                     review_path, output_path, "gpt-4o-mini-tts",
-                    request.voice or "cedar", False, True, provider_key,
+                    request.voice or "cedar", False, include_disclosure, provider_key,
                 )
             elif request.backend == "openrouter":
                 pipeline.synthesize_openrouter(
                     review_path, output_path,
                     os.environ.get("OPENROUTER_TTS_MODEL", "minimax/speech-2.8-hd"),
                     request.voice or os.environ.get("OPENROUTER_TTS_VOICE", "male-qn-qingse"),
-                    False, True, provider_key,
+                    False, include_disclosure, provider_key,
                 )
             else:
                 pipeline.synthesize_elevenlabs(
                     review_path, output_path, "eleven_v4",
-                    os.environ.get("ELEVENLABS_VOICE_ID", ""), False, True,
+                    os.environ.get("ELEVENLABS_VOICE_ID", ""), False, include_disclosure,
                     provider_key,
                 )
         except pipeline.PipelineError as exc:
             if request.backend == "edge":
                 raise HTTPException(502, "Free Mandarin MP3 voice is unavailable. Use browser preview for now.") from exc
             raise public_error(exc) from exc
+        if source_audio_path is not None:
+            mixed_path = Path(directory) / "english_chinese_mix.mp3"
+            try:
+                pipeline.mix_original_and_chinese(source_audio_path, output_path, mixed_path, rows)
+            except pipeline.PipelineError as exc:
+                raise HTTPException(502, "Audio mixing failed. Check the source recording and try again.") from exc
+            output_path = mixed_path
         audio = output_path.read_bytes()
     return Response(
         content=audio,
         media_type="audio/mpeg",
-        headers={"Content-Disposition": 'attachment; filename="chinese_audio.mp3"', "Cache-Control": "no-store"},
+        headers={"Content-Disposition": f'attachment; filename="{output_path.name}"', "Cache-Control": "no-store"},
     )
 
 

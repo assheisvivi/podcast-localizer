@@ -442,6 +442,51 @@ def build_review_rows(
     return rows
 
 
+def mix_original_and_chinese(
+    original_path: Path,
+    chinese_path: Path,
+    output_path: Path,
+    rows: list[dict[str, str]],
+) -> None:
+    """Keep the opening English sentence, then duck the source under Mandarin."""
+    try:
+        opening_end = float(rows[0]["end_sec"])
+    except (IndexError, KeyError, TypeError, ValueError) as exc:
+        raise PipelineError("首句英文缺少有效的结束时间，无法混音。") from exc
+    if not 0.2 <= opening_end <= 120:
+        raise PipelineError("首句英文的结束时间超出可用范围。")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError, OSError) as exc:
+            raise PipelineError("混音需要 ffmpeg。") from exc
+    # The original after the first sentence sits roughly 17 dB below its
+    # recorded level. The synthetic voice starts as the English bed ducks.
+    graph = (
+        "[0:a]aresample=44100,aformat=channel_layouts=stereo,asplit=2[intro_src][bed_src];"
+        f"[intro_src]atrim=0:{opening_end:.3f},asetpts=PTS-STARTPTS[intro];"
+        f"[bed_src]atrim=start={opening_end:.3f},asetpts=PTS-STARTPTS,"
+        "volume=0.14,afade=t=in:st=0:d=0.25[bed];"
+        "[1:a]aresample=44100,aformat=channel_layouts=stereo,"
+        "afade=t=in:st=0:d=0.12[zh];"
+        "[bed][zh]amix=inputs=2:duration=longest:dropout_transition=0[body];"
+        "[intro][body]concat=n=2:v=0:a=1,alimiter=limit=0.95[out]"
+    )
+    try:
+        process = subprocess.run(
+            [ffmpeg, "-v", "error", "-y", "-i", str(original_path), "-i", str(chinese_path),
+             "-filter_complex", graph, "-map", "[out]", "-codec:a", "libmp3lame",
+             "-b:a", "192k", str(output_path)],
+            capture_output=True, timeout=180,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PipelineError("ffmpeg 混音失败或等待超时。") from exc
+    if process.returncode or not output_path.exists() or output_path.stat().st_size < 1000:
+        raise PipelineError("ffmpeg 未能完成英文原声与中文配音的混音。")
+
+
 def write_review_csv(path: Path, rows: list[dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
