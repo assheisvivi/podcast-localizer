@@ -16,6 +16,8 @@ import os
 import re
 import tempfile
 import secrets
+import shutil
+import subprocess
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -448,6 +450,54 @@ async def synthesize_mix(
                               disclosure_confirmed=disclosure_confirmed),
             x_demo_access_code, source_path,
         )
+
+
+@app.post("/api/speed-audio")
+async def speed_audio(
+    audio: UploadFile = File(...),
+    speed: float = Form(...),
+    x_demo_access_code: Optional[str] = Header(default=None),
+) -> Response:
+    """Create a pitch-preserving faster MP3 from an already generated mix."""
+    require_demo_access(x_demo_access_code)
+    allowed = {1.1, 1.2, 1.25, 1.5, 2.0}
+    if speed not in allowed:
+        raise HTTPException(400, "Choose a supported playback speed.")
+    if Path(audio.filename or "").suffix.lower() != ".mp3":
+        raise HTTPException(415, "Upload the generated MP3 mix.")
+    with tempfile.TemporaryDirectory(prefix="journalism-ai-speed-") as directory:
+        source = Path(directory) / "mix.mp3"
+        output = Path(directory) / "english_chinese_mix_fast.mp3"
+        total = 0
+        with source.open("wb") as target:
+            while chunk := await audio.read(256 * 1024):
+                total += len(chunk)
+                if total > 50_000_000:
+                    raise HTTPException(413, "The generated MP3 exceeds 50 MB.")
+                target.write(chunk)
+        if total < 1000:
+            raise HTTPException(400, "The generated MP3 is empty or invalid.")
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg is None:
+            try:
+                import imageio_ffmpeg
+                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            except (ImportError, RuntimeError, OSError) as exc:
+                raise HTTPException(503, "Audio speed conversion is unavailable on this server.") from exc
+        try:
+            process = subprocess.run(
+                [ffmpeg, "-v", "error", "-y", "-i", str(source), "-filter:a",
+                 f"atempo={speed:g}", "-codec:a", "libmp3lame", "-b:a", "192k", str(output)],
+                capture_output=True, timeout=180,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise HTTPException(502, "Could not create the faster MP3.") from exc
+        if process.returncode or not output.exists() or output.stat().st_size < 1000:
+            raise HTTPException(502, "Could not create the faster MP3.")
+        return Response(output.read_bytes(), media_type="audio/mpeg", headers={
+            "Content-Disposition": f'attachment; filename="english_chinese_mix_{speed:g}x.mp3"',
+            "Cache-Control": "no-store",
+        })
 
 
 def render_synthesis(

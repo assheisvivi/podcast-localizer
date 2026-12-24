@@ -90,7 +90,8 @@
       <h2 id="synthesis-heading">3. Generate the dub</h2><p id="synthesis-explainer">After approval, the MP3 opens with the first English sentence. The original then drops in volume beneath the Chinese voice. Keep the source file selected until export.</p>
       <div id="voice-settings" class="grid"><div><label for="backend">Voice service</label><select id="backend"><option value="edge">Free Mandarin MP3 (Edge)</option><option value="paisheng">湃生万物 company voice</option><option value="browser">Browser preview (no MP3)</option><option value="minimax">MiniMax Mandarin voice</option><option value="elevenlabs">ElevenLabs voice</option><option value="openrouter">OpenRouter voice</option><option value="openai">OpenAI general voice</option></select></div><div><label for="voice">Voice ID (optional)</label><input id="voice" type="text" autocomplete="off" list="paisheng-voices" placeholder="Leave blank for Yunxi"><datalist id="paisheng-voices"></datalist><div class="hint">For 湃生万物, the suggestions show voices tested for Chinese dubbing. Never enter an API key here.</div></div></div>
       <label class="check"><input id="disclosure" type="checkbox"><span>I will disclose to listeners that the Chinese voice is AI-generated.</span></label>
-      <div class="actions" style="margin-top:20px"><button id="synthesize-button" type="button" disabled>Generate bilingual mix</button><a id="download-link" class="download" hidden download="english_chinese_mix.mp3">Download MP3</a></div>
+      <div class="actions" style="margin-top:20px"><button id="synthesize-button" type="button" disabled>Generate bilingual mix</button><a id="download-link" class="download" hidden download="english_chinese_mix.mp3">Download original speed</a></div>
+      <div id="speed-download" class="actions" style="margin-top:12px" hidden><label for="speed-choice">Faster download</label><select id="speed-choice"><option value="1.1">1.1×</option><option value="1.2">1.2×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select><button id="speed-button" class="secondary" type="button">Create faster MP3</button><a id="speed-link" class="download" hidden>Download faster version</a></div>
       <p id="synthesis-status" class="status" role="status" aria-live="polite"></p><audio id="output-player" controls hidden></audio>
     </section>
   </main>
@@ -103,6 +104,8 @@
     let sourceUrl = null;
     let sourceFile = null;
     let outputUrl = null;
+    let outputBlob = null;
+    let speedUrl = null;
     const sessionStorageKey = 'podcast-localizer-review-session';
     if(localStorage.getItem(sessionStorageKey)) $('resume-panel').hidden=false;
     const setStatus = (id, message, type='') => { const el=$(id); el.textContent=message; el.className='status '+type; };
@@ -124,7 +127,7 @@
       $('review-progress').classList.toggle('complete', rows.length > 0 && percent === 100);
       $('jump-next').disabled = !rows.length || approved === rows.length;
       $('synthesize-button').disabled = !rows.length || approved !== rows.length || !$('disclosure').checked;
-      if(approved !== rows.length && outputUrl){URL.revokeObjectURL(outputUrl);outputUrl=null;$('output-player').hidden=true;$('download-link').hidden=true;}
+      if(approved !== rows.length && outputUrl){URL.revokeObjectURL(outputUrl);outputUrl=null;outputBlob=null;$('output-player').hidden=true;$('download-link').hidden=true;$('speed-download').hidden=true;}
     }
     function renderRows() {
       const container = $('segments'); container.replaceChildren();
@@ -165,7 +168,7 @@
     });
     $('disclosure').addEventListener('change',updateProgress);
     function glossaryTerms(){return $('glossary').value.split('\n').map(line=>line.split('=')).filter(parts=>parts.length>=2&&parts[0].trim()&&parts[1].trim()).map(parts=>({english:parts[0].trim(),preferred_chinese:parts.slice(1).join('=').trim(),notes:''}));}
-    function showSession(data){sessionId=data.session_id;rows=data.rows;if(!classroomMode){localStorage.setItem(sessionStorageKey,sessionId);$('resume-panel').hidden=false;}$('export-history').hidden=classroomMode;if(outputUrl){URL.revokeObjectURL(outputUrl);outputUrl=null;}$('output-player').hidden=true;$('download-link').hidden=true;$('source-player').hidden=classroomMode||!sourceUrl;$('speak-source').hidden=!classroomMode;$('voice-settings').hidden=classroomMode;$('synthesis-explainer').textContent=classroomMode?'The classroom preview uses your browser voice. It does not create an MP3 or call a speech provider.':'The MP3 opens with the first English sentence, then keeps the English quietly beneath the approved Chinese voice. Reattach the same source file after refreshing the page.';updateVoiceAction();renderRows();$('review-panel').hidden=false;$('synthesis-panel').hidden=false;$('review-panel').scrollIntoView({behavior:'smooth'});}
+    function showSession(data){sessionId=data.session_id;rows=data.rows;if(!classroomMode){localStorage.setItem(sessionStorageKey,sessionId);$('resume-panel').hidden=false;}$('export-history').hidden=classroomMode;if(outputUrl){URL.revokeObjectURL(outputUrl);outputUrl=null;outputBlob=null;}$('speed-download').hidden=true;$('speed-link').hidden=true;if(speedUrl){URL.revokeObjectURL(speedUrl);speedUrl=null;}$('output-player').hidden=true;$('download-link').hidden=true;$('source-player').hidden=classroomMode||!sourceUrl;$('speak-source').hidden=!classroomMode;$('voice-settings').hidden=classroomMode;$('synthesis-explainer').textContent=classroomMode?'The classroom preview uses your browser voice. It does not create an MP3 or call a speech provider.':'The MP3 opens with the first English sentence, then keeps the English quietly beneath the approved Chinese voice. Reattach the same source file after refreshing the page.';updateVoiceAction();renderRows();$('review-panel').hidden=false;$('synthesis-panel').hidden=false;$('review-panel').scrollIntoView({behavior:'smooth'});}
     function updateVoiceAction(){$('synthesize-button').textContent=classroomMode||$('backend').value==='browser'?'Preview approved dub':'Generate bilingual mix';}
     $('backend').addEventListener('change',async()=>{updateVoiceAction();$('voice').value='';if($('backend').value==='paisheng'&&$('access-code').value){try{const response=await fetch('/api/paisheng/voices',{headers:{'X-Demo-Access-Code':$('access-code').value}});const data=await apiJson(response);if(!response.ok)throw new Error(data.detail||'Cannot load company voices');const verified=data.voices.filter(item=>item.verified);$('paisheng-voices').replaceChildren(...verified.map(item=>{const option=document.createElement('option');option.value=item.voiceType;option.label=item.voiceName||item.voiceType;return option;}));if(verified.length)$('voice').value=verified[0].voiceType;else setStatus('synthesis-status','No tested Paisheng Chinese voice is available for this account.','error');}catch(error){setStatus('synthesis-status',error.message,'error');}}});
     $('resume-button').addEventListener('click',async()=>{const id=localStorage.getItem(sessionStorageKey);if(!id)return;if(!$('access-code').value){$('live-options').open=true;$('access-code').focus();setStatus('prepare-status','Enter your access code to continue.','error');return;}try{const response=await fetch(`/api/session/${encodeURIComponent(id)}`,{headers:{'X-Demo-Access-Code':$('access-code').value}});const data=await apiJson(response);if(!response.ok)throw new Error(data.detail||'Saved review unavailable');sourceFile=$('resume-audio-file').files[0]||null;if(sourceUrl){URL.revokeObjectURL(sourceUrl);sourceUrl=null;}if(sourceFile){sourceUrl=URL.createObjectURL(sourceFile);$('source-player').src=sourceUrl;}classroomMode=false;showSession(data);setStatus('prepare-status',sourceFile?'Saved review and selected audio restored.':'Saved review restored. Reattach the same source audio to generate the bilingual mix.','success');}catch(error){setStatus('prepare-status',error.message,'error');}});
@@ -199,7 +202,7 @@
       finally {$('prepare-button').disabled=false;}
     });
     $('synthesize-button').addEventListener('click', async () => {
-      if(outputUrl){URL.revokeObjectURL(outputUrl);outputUrl=null;}$('output-player').hidden=true;$('download-link').hidden=true;
+      if(outputUrl){URL.revokeObjectURL(outputUrl);outputUrl=null;outputBlob=null;}$('output-player').hidden=true;$('download-link').hidden=true;$('speed-download').hidden=true;
       $('synthesize-button').disabled=true; setStatus('synthesis-status',classroomMode||$('backend').value==='browser'?'Playing a browser voice preview. No MP3 is generated.':'Generating the Chinese dub…');
       try {
         await saveReview();
@@ -208,11 +211,16 @@
         const body=new FormData();body.append('audio',sourceFile);body.append('session_id',sessionId);body.append('backend',$('backend').value);body.append('voice',$('voice').value);body.append('disclosure_confirmed',$('disclosure').checked?'true':'false');
         const response=await fetch('/api/synthesize-mix',{method:'POST',headers:{'X-Demo-Access-Code':$('access-code').value},body});
         if(!response.ok){const data=await apiJson(response);if($('backend').value==='edge'&&response.status===502&&data.detail==='Free Mandarin MP3 voice is unavailable. Use browser preview for now.'){speak(rows.map(row=>row.editor_translation_zh).join(' '),'zh-CN');setStatus('synthesis-status','Free MP3 voice is unavailable. Browser preview started; no MP3 was created.','error');return;}throw new Error(data.detail||'Synthesis failed');}
-        if(outputUrl) URL.revokeObjectURL(outputUrl); outputUrl=URL.createObjectURL(await response.blob());
+        if(outputUrl) URL.revokeObjectURL(outputUrl); outputBlob=await response.blob(); outputUrl=URL.createObjectURL(outputBlob);
         $('output-player').src=outputUrl; $('output-player').hidden=false; $('download-link').href=outputUrl; $('download-link').hidden=false;
+        $('speed-download').hidden=false;$('speed-link').hidden=true;
         setStatus('synthesis-status','Bilingual mix generated. Listen and download the MP3.','success');
       } catch(error){setStatus('synthesis-status',error.message||'Synthesis failed','error');}
       finally {updateProgress();}
+    });
+    $('speed-button').addEventListener('click',async()=>{
+      if(!outputBlob)return; $('speed-button').disabled=true; setStatus('synthesis-status','Creating a pitch-preserving faster MP3…');
+      try{const body=new FormData();body.append('audio',new File([outputBlob],'english_chinese_mix.mp3',{type:'audio/mpeg'}));body.append('speed',$('speed-choice').value);const response=await fetch('/api/speed-audio',{method:'POST',headers:{'X-Demo-Access-Code':$('access-code').value},body});if(!response.ok){const data=await apiJson(response);throw new Error(data.detail||'Speed conversion failed');}if(speedUrl)URL.revokeObjectURL(speedUrl);speedUrl=URL.createObjectURL(await response.blob());$('speed-link').href=speedUrl;$('speed-link').download=`english_chinese_mix_${$('speed-choice').value}x.mp3`;$('speed-link').textContent=`Download ${$('speed-choice').value}× version`;$('speed-link').hidden=false;setStatus('synthesis-status',`Faster ${$('speed-choice').value}× MP3 is ready. The original speed file is still available.`,'success');}catch(error){setStatus('synthesis-status',error.message||'Speed conversion failed','error');}finally{$('speed-button').disabled=false;}
     });
     fetch('/api/health').then(r=>apiJson(r)).then(data=>{setStatus('prepare-status',data.processing_enabled?`Live processing is configured with ${data.ai_provider}. Provider access and quota are checked when you submit.`:'The API is not configured. The classroom demo is ready to use.');if(!data.sample_available)$('sample-button').hidden=true;$('backend').value=data.tts_backends?.paisheng?'paisheng':data.tts_backends?.edge?'edge':'browser';$('backend').dispatchEvent(new Event('change'));}).catch(error=>setStatus('prepare-status',`${error.message} Classroom demo is still available.`,'error'));
   </script>
