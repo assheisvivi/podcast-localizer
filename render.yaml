@@ -30,7 +30,3 @@ services:
         sync: false
       - key: PAISHENG_ACCESS_SECRET
         sync: false
-      - key: MAX_PREPARES_PER_DAY
-        value: "20"
-      - key: MAX_SYNTHESIS_PER_DAY
-        value: "10"

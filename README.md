@@ -20,9 +20,6 @@ export GROQ_API_KEY='your-groq-key'
 # Add one voice key for downloadable Chinese MP3 output.
 export MINIMAX_API_KEY='your-minimax-key'
 # Alternatively, use ELEVENLABS_API_KEY plus ELEVENLABS_VOICE_ID.
-# Optional: set daily paid-call caps (defaults: 20 preparations, 10 dubs)
-export MAX_PREPARES_PER_DAY=20
-export MAX_SYNTHESIS_PER_DAY=10
 .venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
@@ -32,16 +29,16 @@ Open `http://127.0.0.1:8000/app.html`. Use **Open local development sample** wit
 
 - `app.py`: FastAPI endpoints, session review gate, audit export, and static pages.
 - `pipeline.py`: transcription, translation, review CSV, and voice adapters.
-- `review_store.py`: local SQLite or hosted PostgreSQL review sessions, edit history, and atomic daily quotas.
+- `review_store.py`: local SQLite or hosted PostgreSQL review sessions and edit history.
 - `docs/`: English landing page, review workspace, and policies.
 - `config/glossary.csv`: default newsroom terminology.
 - `tests/`: pipeline and API checks.
 
-The live prototype is designed for short, single-speaker clips, with a 20 MB upload cap; longer recordings have not been validated end to end. Transcribed speech is wrapped as untrusted data in translation requests, and provider keys are sent only in request headers. A shared access code protects paid API routes. The database saves review text, edit history, and a source-audio fingerprint for seven days. Source audio is discarded after preparation and again after mixing; the browser resends the same file for mixing, and the server checks its fingerprint. Paid calls have database-backed daily caps. The producer must disclose the AI-generated Mandarin voice when publishing; the mixed file starts with the English source rather than a spoken disclosure. This remains an invited-team pilot, without individual accounts or per-user attribution. The GitHub Pages demo is static and cannot call the Python API. Do not upload confidential or uncleared recordings to third-party providers.
+The live prototype is designed for short, single-speaker clips, with a 20 MB upload cap; longer recordings have not been validated end to end. Transcribed speech is wrapped as untrusted data in translation requests, and provider keys are sent only in request headers. A shared access code protects paid API routes. The database saves review text, edit history, and a source-audio fingerprint for seven days. Source audio is discarded after preparation and again after mixing; the browser resends the same file for mixing, and the server checks its fingerprint. The app does not impose daily call caps; provider plans, billing, and hosting limits still apply. The producer must disclose the AI-generated Mandarin voice when publishing; the mixed file starts with the English source rather than a spoken disclosure. This remains an invited-team pilot, without individual accounts or per-user attribution. The GitHub Pages demo is static and cannot call the Python API. Do not upload confidential or uncleared recordings to third-party providers.
 
 ## Hosted pilot
 
-`render.yaml` describes a **Free** Render Python web service. Create a Free Neon PostgreSQL project and enter its connection string as Render's secret `DATABASE_URL`; also set a long random `DEMO_ACCESS_CODE`. The deployment refuses to start without the persistent database, so review records and daily caps survive Render's free-service sleep and restarts. Set `AI_PROVIDER=groq`, then add `GROQ_API_KEY` in Render's Environment page. This explicit provider choice prevents a fallback to an old OpenRouter key when Groq is not configured. No `MINIMAX_API_KEY` is needed for the default free Edge MP3 voice. A working Groq key and available quota are required for live processing. Free hosting has quotas and cold starts. Never commit database URLs, access codes, or API keys to GitHub.
+`render.yaml` describes a **Free** Render Python web service. Create a Free Neon PostgreSQL project and enter its connection string as Render's secret `DATABASE_URL`; also set a long random `DEMO_ACCESS_CODE`. The deployment refuses to start without the persistent database, so review records survive Render's free-service sleep and restarts. Set `AI_PROVIDER=groq`, then add `GROQ_API_KEY` in Render's Environment page. This explicit provider choice prevents a fallback to an old OpenRouter key when Groq is not configured. No `MINIMAX_API_KEY` is needed for the default free Edge MP3 voice. A working Groq key and available quota are required for live processing. Free hosting and third-party providers still have their own limits and billing. Never commit database URLs, access codes, or API keys to GitHub.
 
 ## GitHub Pages
 

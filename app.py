@@ -19,7 +19,6 @@ import secrets
 import shutil
 import subprocess
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -79,21 +78,6 @@ def session_rows(session_id: str) -> list[dict[str, str]]:
     if session is None:
         raise HTTPException(404, "Review session expired. Open the sample or upload audio again.")
     return session["rows"]
-
-
-def consume_quota(action: str, environment_name: str, default: int) -> None:
-    try:
-        limit = max(0, int(os.environ.get(environment_name, str(default))))
-    except ValueError as exc:
-        raise HTTPException(503, f"Invalid {environment_name} configuration.") from exc
-    if not review_store.consume_daily_quota(action, limit):
-        now = datetime.now(timezone.utc)
-        tomorrow = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
-        raise HTTPException(
-            429,
-            "Daily processing limit reached. Try again tomorrow (UTC).",
-            headers={"Retry-After": str(max(1, int((tomorrow - now).total_seconds())))},
-        )
 
 
 class ReviewRow(BaseModel):
@@ -307,7 +291,6 @@ async def prepare(
                 target.write(chunk)
         if total < 1024:
             raise HTTPException(400, "Audio file is empty or too small.")
-        consume_quota("prepare", "MAX_PREPARES_PER_DAY", 20)
         stage = "transcription"
         try:
             transcript = pipeline.transcribe(
@@ -551,7 +534,6 @@ def render_synthesis(
                 raise pipeline.PipelineError("未检测到 ELEVENLABS_VOICE_ID。")
     except pipeline.PipelineError as exc:
         raise public_error(exc) from exc
-    consume_quota("synthesize", "MAX_SYNTHESIS_PER_DAY", 10)
     with tempfile.TemporaryDirectory(prefix="journalism-ai-web-") as directory:
         review_path = Path(directory) / "review.csv"
         output_path = Path(directory) / "chinese_audio.mp3"
