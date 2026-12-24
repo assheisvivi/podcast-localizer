@@ -239,6 +239,25 @@ def paisheng_voices(x_demo_access_code: Optional[str] = Header(default=None)) ->
     } for item in voices if item.get("voiceType")]}
 
 
+@app.get("/api/elevenlabs/voices")
+def elevenlabs_voices(x_demo_access_code: Optional[str] = Header(default=None)) -> dict[str, object]:
+    require_demo_access(x_demo_access_code)
+    try:
+        key = pipeline.require_env_key("ELEVENLABS_API_KEY")
+        request = pipeline.Request("https://api.elevenlabs.io/v2/voices?page_size=100&include_total_count=false",
+                                   headers={"xi-api-key": key})
+        result = json.loads(pipeline._open(request).decode("utf-8"))
+    except pipeline.PipelineError as exc:
+        if "HTTP 401" in str(exc):
+            raise HTTPException(503, "ElevenLabs rejected the configured API key.") from exc
+        raise HTTPException(502, "Could not load the ElevenLabs voice list.") from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(502, "ElevenLabs returned an invalid voice list.") from exc
+    return {"voices": [{"voice_id": item.get("voice_id"), "name": item.get("name"),
+                        "category": item.get("category"), "labels": item.get("labels") or {}}
+                       for item in result.get("voices", []) if item.get("voice_id")]}
+
+
 @app.post("/api/prepare")
 async def prepare(
     audio: UploadFile = File(...),
@@ -567,7 +586,7 @@ def render_synthesis(
             else:
                 pipeline.synthesize_elevenlabs(
                     review_path, output_path, "eleven_v4",
-                    os.environ.get("ELEVENLABS_VOICE_ID", ""), False, include_disclosure,
+                    request.voice or os.environ.get("ELEVENLABS_VOICE_ID", ""), False, include_disclosure,
                     provider_key,
                 )
         except pipeline.PipelineError as exc:
