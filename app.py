@@ -32,7 +32,6 @@ import review_store
 
 
 ROOT = Path(__file__).resolve().parent
-MAX_AUDIO_BYTES = 20_000_000
 ALLOWED_SUFFIXES = {".mp3", ".m4a", ".wav", ".ogg", ".webm"}
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -129,6 +128,13 @@ def public_error(exc: pipeline.PipelineError) -> HTTPException:
         return HTTPException(403, "The AI account cannot use the selected model. Ask the owner to check provider access.")
     if "HTTP 401" in message:
         return HTTPException(503, "The AI service key is invalid or has expired. Ask the owner to update it.")
+    if "HTTP 413" in message:
+        return HTTPException(413, "The selected provider rejected this audio as too large. Compress or split it, or use a provider plan with a higher upload limit.")
+    if "HTTP 429" in message:
+        return HTTPException(429, "The AI provider rate limit or quota was reached. Check its account usage and retry after the provider reset.")
+    status = re.search(r"HTTP (5\d\d)", message)
+    if status:
+        return HTTPException(502, f"The AI provider returned HTTP {status.group(1)}. Try again later or check the provider status.")
     if message.startswith("湃生万物接口需要"):
         return HTTPException(503, "Paisheng voice service settings are incomplete in Render.")
     if message.startswith("湃生万物令牌请求失败"):
@@ -285,8 +291,6 @@ async def prepare(
         with audio_path.open("wb") as target:
             while chunk := await audio.read(256 * 1024):
                 total += len(chunk)
-                if total > MAX_AUDIO_BYTES:
-                    raise HTTPException(413, "Audio exceeds 20 MB. Trim or compress the clip first.")
                 source_digest.update(chunk)
                 target.write(chunk)
         if total < 1024:
@@ -441,8 +445,6 @@ async def synthesize_mix(
         with source_path.open("wb") as target:
             while chunk := await audio.read(256 * 1024):
                 total += len(chunk)
-                if total > MAX_AUDIO_BYTES:
-                    raise HTTPException(413, "Audio exceeds 20 MB.")
                 digest.update(chunk)
                 target.write(chunk)
         if total < 1024 or not hmac.compare_digest(digest.hexdigest(), expected_hash):
